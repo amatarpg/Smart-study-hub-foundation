@@ -14,3 +14,9 @@ backups/
 *.restic
 *.log
 *.egg-info/
+
+# Artefak lokal / runtime
+*.rdb
+.mlai/
+erd-render-check.html
+.DS_Store
