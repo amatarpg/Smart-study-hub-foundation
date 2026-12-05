@@ -145,6 +145,57 @@ async def test_binary_websocket_frame_closes_with_1003(monkeypatch):
     assert not hub.connections
 
 
+async def test_websocket_accepts_origin_when_cors_is_wildcard(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from starlette.websockets import WebSocket
+
+    import studyhub.api.websocket as endpoint
+
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    monkeypatch.setattr(endpoint, "load_principal", AsyncMock(return_value=object()))
+    monkeypatch.setattr(endpoint, "bind_school", AsyncMock())
+    hub = EventHub(AsyncMock(), "audit", AsyncMock())
+    state = SimpleNamespace(
+        settings=SimpleNamespace(allowed_origins=["*"], namespace="audit"),
+        hub=hub,
+        sessions=session,
+        control=SimpleNamespace(
+            getdel=AsyncMock(
+                return_value=json.dumps(
+                    {"user_id": str(uuid4()), "session_id": str(uuid4()), "school_id": str(uuid4())}
+                )
+            )
+        ),
+    )
+    messages = iter([{"type": "websocket.connect"}, {"type": "websocket.receive", "text": "x"}])
+
+    async def receive():
+        return next(messages)
+
+    send = AsyncMock()
+    ws = WebSocket(
+        {
+            "type": "websocket",
+            "headers": [(b"origin", b"http://localhost:3000")],
+            "query_string": b"ticket=" + b"x" * 48,
+            "app": SimpleNamespace(state=state),
+        },
+        receive,
+        send,
+    )
+    await endpoint.websocket_endpoint(ws)
+    codes = [call.args[0].get("code") for call in send.await_args_list]
+    assert 1008 not in codes
+    assert any(
+        call.args and call.args[0].get("type") == "websocket.accept"
+        for call in send.await_args_list
+    )
+
+
 def test_event_delivery_visits_only_recipient_connections():
     class CountingDict(dict):
         visited = 0
@@ -342,3 +393,16 @@ async def test_upstream_json_response_has_size_budget():
     ) as http:
         with pytest.raises(httpx.HTTPError, match="size limit"):
             await IntegrationClient(http).get_capabilities()
+
+
+def test_swagger_docs_serve_assets_locally():
+    from fastapi.testclient import TestClient
+
+    from studyhub.main import create_app
+
+    client = TestClient(create_app())
+    page = client.get("/docs")
+    assert page.status_code == 200
+    assert "/static/swagger-ui/swagger-ui-bundle.js" in page.text
+    assert "cdn.jsdelivr.net" not in page.text
+    assert client.get("/static/swagger-ui/swagger-ui-local.css").status_code == 200

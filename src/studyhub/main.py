@@ -4,17 +4,20 @@ import logging
 import time
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from studyhub.academics.api import router as academic_router
 from studyhub.academics.catalog_api import router as catalog_router
@@ -37,6 +40,8 @@ from studyhub.infrastructure.redis import create_redis
 from studyhub.services.oidc import OIDC
 
 logger = logging.getLogger(__name__)
+
+SWAGGER_UI_DIR = Path(__file__).resolve().parent / "api" / "static" / "swagger-ui"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -110,10 +115,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Smart Study Hub Foundation",
         version="0.6.0",
         lifespan=lifespan,
-        docs_url=None if settings.environment == "production" else "/docs",
+        docs_url=None,
         redoc_url=None,
         openapi_url="/api/v1/openapi.json",
     )
+    app.mount("/static/swagger-ui", StaticFiles(directory=SWAGGER_UI_DIR), name="swagger-ui")
+    if settings.environment != "production":
+
+        @app.get("/", include_in_schema=False)
+        async def index() -> RedirectResponse:
+            return RedirectResponse(url="/docs")
+
+        @app.get("/docs", include_in_schema=False)
+        async def swagger_ui() -> HTMLResponse:
+            return get_swagger_ui_html(
+                openapi_url=app.openapi_url,
+                title=f"{app.title} - Swagger UI",
+                swagger_js_url="/static/swagger-ui/swagger-ui-bundle.js",
+                swagger_css_url="/static/swagger-ui/swagger-ui-local.css",
+                swagger_favicon_url="/static/swagger-ui/favicon-32x32.png",
+            )
+
     app.state.metrics = Metrics()
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(BodyLimitMiddleware)

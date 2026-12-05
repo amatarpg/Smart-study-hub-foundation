@@ -17,7 +17,8 @@ router = APIRouter()
 async def websocket_endpoint(websocket: WebSocket):
     state = websocket.app.state
     origin = websocket.headers.get("origin")
-    if origin and origin not in state.settings.allowed_origins:
+    allowed_origins = state.settings.allowed_origins
+    if origin and "*" not in allowed_origins and origin not in allowed_origins:
         await websocket.close(code=1008)
         return
     ticket = websocket.query_params.get("ticket", "")
